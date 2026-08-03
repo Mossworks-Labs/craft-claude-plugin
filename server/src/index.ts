@@ -13,8 +13,9 @@ import { buildServer } from './tools.js';
 
 const app = express();
 app.disable('x-powered-by');
-// Scripts can be large; match the studio BFF's 10mb ceiling.
-app.use(express.json({ limit: '10mb' }));
+// Body parsing runs only on the authenticated MCP routes — an anonymous
+// caller must never be able to make us buffer and parse a large body.
+const jsonBody = express.json({ limit: config.maxBodySize });
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, name: 'craft-mcp', version: '0.1.0' });
@@ -55,8 +56,8 @@ const handleMcp: express.RequestHandler = async (req, res) => {
   }
 };
 
-app.post('/mcp', requireAuth, handleMcp);
-app.post('/', requireAuth, handleMcp);
+app.post('/mcp', requireAuth, jsonBody, handleMcp);
+app.post('/', requireAuth, jsonBody, handleMcp);
 
 // Stateless mode has no server-initiated streams or sessions to manage.
 for (const path of ['/mcp', '/'] as const) {

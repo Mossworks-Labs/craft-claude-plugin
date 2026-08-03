@@ -30,20 +30,24 @@ export, review, publish. Stage statuses: `not_started`, `in_progress`,
 
 Interpretation rules:
 
-- `needs_human` on compositing is **normal** — the pipeline halts there for
-  human review by design. Tell the user to finish in Studio, not that it failed.
-- Polish gates (from `episode_status`): fact-check with disputed claims pauses
-  audio production until the user resumes from the Studio UI. Surface the
-  disputed claims if present — that's the actionable part.
+- `needs_human` on compositing after an **audio** run is **normal** — the
+  auto-continuation stops there for the user's edit. Tell the user to finish in
+  Studio, not that it failed. (In a full `pipeline` run, compositing executes
+  as an AI stage instead and the guaranteed halt is the `review` stage.)
+- Polish slots: for episodes submitted through this plugin, fact-check and
+  humanize sit at `pending` because nothing dispatched them — that is not a
+  blockage. Report it as "not run", and offer Studio's fact-check button.
+  (In Studio's YOLO flow, disputed fact-check claims genuinely do pause audio
+  until resumed from the UI.)
 - `error` states: report the stage and the error verbatim, then suggest
   `start_production` mode `stage` to rerun just that stage.
 
 ## Spend
 
-`episode_cost` returns metered AI cost (micros; divide by 1,000,000 for USD).
-Compare against the pre-submit estimate when the user asks "what did it actually
-cost" — and say which stages drove it. Budget ceilings per stage are in the
-`estimate` skill.
+`episode_cost` returns per-feature items and a total whose `costUsd` fields are
+**already in USD** — no conversion. Compare against the pre-submit estimate when
+the user asks "what did it actually cost" and say which stages drove it. The
+budget model is in the `estimate` skill.
 
 ## Gigs and contracts
 

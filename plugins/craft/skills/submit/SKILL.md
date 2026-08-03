@@ -33,27 +33,40 @@ and scripts. Retry only the failed step, or use `update_script` for content fixe
 
 ## Optional: start production
 
-Ask the user before starting anything that costs money. Then `start_production`:
+Ask the user before starting anything that costs money — and be specific about
+what a single call sets in motion (see the warning below). Then
+`start_production`:
 
 | `mode` | What runs | Notes |
 |---|---|---|
-| `audio` | TTS narration (+ background music if the deployment has MusicGen) | Auto-promotes the script from `draft` to `review` first — TTS requires review/final status. Voice options below. |
-| `pipeline` | Full 8-stage pipeline: research → script → storyboard → assets → compositing → export → review → publish | AI budget ceiling ≈ $14/episode; see `estimate` skill. |
+| `audio` | TTS narration (+ background music if the deployment has MusicGen) | Auto-promotes the script from `draft` to `review` first — TTS requires review/final status. **Then auto-continues into storyboard + assets.** |
+| `pipeline` | Full 8-stage pipeline: research → script → storyboard → assets → compositing → export → review → publish | Halts for human review at the `review` stage. Typical ≈ $16, worst case ≈ $29 — see `estimate`. |
 | `stage` | One named stage only (pass `stage`) | For reruns/fix-ups. |
 
 Voice services for `audio`: `edge` (free, default), `openai`, `elevenlabs`
 (both metered — see `estimate`), `openedai`, `qwen` (self-hosted, no per-use fee).
 
+> **`audio` is not just audio.** When the TTS job completes, the platform
+> automatically runs storyboard and assets, then parks compositing at
+> `needs_human` for the user's edit. That continuation spends AI budget. Get
+> consent for the whole chain, not just the narration — quote the `audio`-mode
+> figure from `estimate_cost`, which includes it.
+
 ## What happens after submission
 
-- Fact-check and humanize passes run as part of script polish. **Disputed
-  fact-check claims pause production for human review** — the user resumes from
-  the Studio UI (episode → polish → continue). Tell the user this if
-  `episode_status` shows polish waiting.
-- Manual episodes (this flow) do NOT auto-chain stages: after audio completes,
-  storyboard/assets run only when requested (`start_production` mode `stage` or
-  `pipeline`) or from the Studio UI.
-- Compositing always halts for human review by design.
+- **Fact-check and humanize do NOT run automatically on plugin submissions.**
+  They run in Studio's YOLO flow or on demand from the Studio script editor.
+  `episode_status` will show them as `pending` forever until someone runs them;
+  say so plainly rather than reporting the episode as blocked. If the user
+  wants the script checked, point them at Studio's fact-check button before
+  starting production.
+- The `script` pipeline stage is marked complete at submission, so a later
+  full-pipeline run won't hand the draft to the writer agent to rewrite. If
+  `submit_to_studio` returns `scriptStageWarning`, that safeguard failed —
+  warn the user before running mode `pipeline`.
+- Human halts: in the `audio` chain the run stops **before** compositing
+  (`needs_human`). In mode `pipeline`, compositing runs as an AI stage and the
+  guaranteed halt is the `review` stage before publish.
 
 ## Etiquette
 

@@ -1,12 +1,17 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { CraftClient, UpstreamError, slugify, spokenWordCount } from './craft-client.js';
+import { config } from './config.js';
+import { CraftClient, ID_PATTERN, UpstreamError, path, spokenWordCount } from './craft-client.js';
 import { estimateCost } from './estimate.js';
 
 type ToolResult = {
   content: Array<{ type: 'text'; text: string }>;
   isError?: boolean;
 };
+
+/** Ids land in URL paths — keep them opaque-id shaped. */
+const Id = z.string().regex(ID_PATTERN, 'must be an opaque id (letters, digits, _ . : -)');
+const ScriptText = z.string().min(1).max(config.maxScriptChars);
 
 function ok(data: unknown): ToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
@@ -19,6 +24,7 @@ function fail(message: string, extra?: Record<string, unknown>): ToolResult {
   };
 }
 
+/** Upstream URLs name internal cluster services — never echo them. */
 function asFail(err: unknown, context: string, extra?: Record<string, unknown>): ToolResult {
   if (err instanceof UpstreamError) {
     return fail(`${context}: upstream ${err.status}`, {
@@ -74,11 +80,11 @@ export function buildServer(token: string): McpServer {
     {
       title: 'List scripts',
       description: 'List scripts in a channel (metadata only, no content).',
-      inputSchema: { channelId: z.string() },
+      inputSchema: { channelId: Id },
     },
     async ({ channelId }) => {
       try {
-        return ok(await craft.studio(`/channels/${channelId}/scripts`));
+        return ok(await craft.studio(path`/channels/${channelId}/scripts`));
       } catch (err) {
         return asFail(err, 'list_scripts');
       }
@@ -90,11 +96,11 @@ export function buildServer(token: string): McpServer {
     {
       title: 'Get script',
       description: 'Fetch one script including full content, status, and polish results.',
-      inputSchema: { channelId: z.string(), scriptId: z.string() },
+      inputSchema: { channelId: Id, scriptId: Id },
     },
     async ({ channelId, scriptId }) => {
       try {
-        return ok(await craft.studio(`/channels/${channelId}/scripts/${scriptId}`));
+        return ok(await craft.studio(path`/channels/${channelId}/scripts/${scriptId}`));
       } catch (err) {
         return asFail(err, 'get_script');
       }
@@ -106,18 +112,18 @@ export function buildServer(token: string): McpServer {
     {
       title: 'Submit idea + script to CRAFT',
       description:
-        'Push a finished concept into CRAFT Studio in one call: creates the idea, the script (full content, no length limit), links them, and creates the episode on the kanban. Returns ideaId/scriptId/episodeId — quote these back to the user for tracking. On partial failure it reports which step failed and which IDs already exist; retry only the failed step, never the whole call.',
+        'Push a finished concept into CRAFT Studio in one call: creates the idea, the script (full content, no length limit), links them, and creates the episode on the kanban. Marks the script pipeline stage complete so downstream automation does not rewrite the submitted draft. Returns ideaId/scriptId/episodeId — quote these back to the user for tracking. On partial failure it reports which step failed and which IDs already exist; retry only the failed step, never the whole call.',
       inputSchema: {
-        channelId: z.string(),
-        title: z.string().min(1),
+        channelId: Id,
+        title: z.string().min(1).max(300),
         type: z.enum(['short', 'long']).default('long'),
-        scriptContent: z.string().min(1).describe('Full script markdown in CRAFT format'),
-        hook: z.string().optional(),
-        angle: z.string().optional(),
-        tags: z.array(z.string()).max(5).optional(),
-        sourceUrl: z.string().optional().describe('URL of the inspiring video/article, if any'),
-        targetDuration: z.string().optional().describe('e.g. "5:00"'),
-        locale: z.string().optional(),
+        scriptContent: ScriptText.describe('Full script markdown in CRAFT format'),
+        hook: z.string().max(2000).optional(),
+        angle: z.string().max(5000).optional(),
+        tags: z.array(z.string().max(60)).max(5).optional(),
+        sourceUrl: z.string().url().optional().describe('URL of the inspiring video/article, if any'),
+        targetDuration: z.string().max(20).optional().describe('e.g. "5:00"'),
+        locale: z.string().max(16).optional(),
         createEpisode: z.boolean().default(true),
       },
     },
@@ -125,7 +131,7 @@ export function buildServer(token: string): McpServer {
       const done: Record<string, string> = {};
       const wordCount = spokenWordCount(input.scriptContent);
       try {
-        const idea = await craft.studio<{ id: string }>(`/channels/${input.channelId}/ideas`, {
+        const idea = await craft.studio<{ id: string }>(path`/channels/${input.channelId}/ideas`, {
           method: 'POST',
           body: {
             title: input.title,
@@ -134,14 +140,13 @@ export function buildServer(token: string): McpServer {
             type: input.type,
             tags: input.tags ?? [],
             source: input.sourceUrl ? 'discover' : 'ai',
-            sourceUrl: input.sourceUrl,
             generatedByModel: 'claude',
           },
         });
         done.ideaId = idea.id;
 
         const script = await craft.studio<{ id: string }>(
-          `/channels/${input.channelId}/scripts`,
+          path`/channels/${input.channelId}/scripts`,
           {
             method: 'POST',
             body: {
@@ -155,31 +160,53 @@ export function buildServer(token: string): McpServer {
         );
         done.scriptId = script.id;
 
-        await craft.studio(`/channels/${input.channelId}/ideas/${idea.id}`, {
+        // PATCH merges the whole body, so sourceUrl persists here — the ideas
+        // POST handler drops fields outside its destructure list.
+        await craft.studio(path`/channels/${input.channelId}/ideas/${idea.id}`, {
           method: 'PATCH',
-          body: { convertedToScript: script.id },
+          body: {
+            convertedToScript: script.id,
+            ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
+          },
         });
 
         if (input.createEpisode) {
-          const episode = await craft.studio<{ id: string }>(
-            `/channels/${input.channelId}/episodes`,
+          // No slug: episode slug is the primary key and the server appends a
+          // uniqueness suffix of its own. Sending our own would 23505 on a
+          // repeated title.
+          const created = await craft.studio<{ episode: { id: string } }>(
+            path`/channels/${input.channelId}/episodes`,
             {
               method: 'POST',
               body: {
                 title: input.title,
-                slug: slugify(input.title),
                 scriptId: script.id,
                 ...(input.targetDuration ? { targetDuration: input.targetDuration } : {}),
               },
             },
           );
-          done.episodeId = episode.id;
+          done.episodeId = created.episode?.id;
+
+          // The submitted script IS the finished draft. Left not_started, the
+          // script stage invites the writer agent to overwrite it during any
+          // later pipeline run.
+          if (done.episodeId) {
+            try {
+              await craft.studio(
+                path`/channels/${input.channelId}/episodes/${done.episodeId}/pipeline/script/status`,
+                { method: 'PATCH', body: { status: 'complete' } },
+              );
+            } catch (err) {
+              done.scriptStageWarning =
+                'Episode created, but marking the script stage complete failed. A later full-pipeline run may re-run the writer agent and overwrite this draft.';
+            }
+          }
         }
 
         return ok({
           ...done,
           wordCount,
-          runtimeMinutesEstimate: Math.round((wordCount / 150) * 10) / 10,
+          runtimeMinutesEstimate: Math.round((wordCount / config.wordsPerMinute) * 10) / 10,
           next: 'Use start_production to kick off audio or the pipeline, episode_status to track.',
         });
       } catch (err) {
@@ -198,13 +225,13 @@ export function buildServer(token: string): McpServer {
       description:
         'Merge-update an existing script: pass only the fields to change. Use this for revisions instead of submitting a new script (avoids kanban duplicates). Set status to "review" to promote a draft.',
       inputSchema: {
-        channelId: z.string(),
-        scriptId: z.string(),
-        content: z.string().optional(),
-        title: z.string().optional(),
+        channelId: Id,
+        scriptId: Id,
+        content: ScriptText.optional(),
+        title: z.string().min(1).max(300).optional(),
         status: z.enum(['draft', 'review', 'final']).optional(),
         type: z.enum(['short', 'long']).optional(),
-        tags: z.array(z.string()).optional(),
+        tags: z.array(z.string().max(60)).max(20).optional(),
       },
     },
     async ({ channelId, scriptId, ...patch }) => {
@@ -212,7 +239,7 @@ export function buildServer(token: string): McpServer {
         const body = Object.fromEntries(
           Object.entries(patch).filter(([, v]) => v !== undefined),
         );
-        const result = await craft.studio(`/channels/${channelId}/scripts/${scriptId}`, {
+        const result = await craft.studio(path`/channels/${channelId}/scripts/${scriptId}`, {
           method: 'PUT',
           body,
         });
@@ -228,10 +255,10 @@ export function buildServer(token: string): McpServer {
     {
       title: 'Start production',
       description:
-        'Kick off production for an episode. mode "audio" = TTS narration (auto-promotes the script draft→review first); mode "pipeline" = full 8-stage pipeline (research→…→publish, AI budget ceiling ≈ $14); mode "stage" = one named stage. Returns a jobId where applicable — track with get_job / episode_status. Confirm cost with the user before calling (estimate_cost).',
+        'Kick off production for an episode. mode "audio" = TTS narration (auto-promotes the script draft→review first); NOTE: when the audio job finishes the platform automatically continues into storyboard + assets and parks compositing for human review — that continuation spends AI budget, so get the user\'s consent for it, not just for the audio. mode "pipeline" = full 8-stage run (halts for human review at the review stage). mode "stage" = one named stage. Returns a jobId — track with get_job / episode_status. Confirm cost with the user first (estimate_cost).',
       inputSchema: {
-        channelId: z.string(),
-        episodeId: z.string(),
+        channelId: Id,
+        episodeId: Id,
         mode: z.enum(['audio', 'pipeline', 'stage']),
         stage: z
           .enum([
@@ -247,33 +274,42 @@ export function buildServer(token: string): McpServer {
           .optional()
           .describe('Required when mode is "stage"'),
         voiceService: z.enum(['edge', 'openai', 'elevenlabs', 'openedai', 'qwen']).optional(),
-        voiceId: z.string().optional(),
-        voiceName: z.string().optional(),
+        voiceId: z.string().max(120).optional(),
+        voiceName: z.string().max(120).optional(),
         withBackgroundMusic: z.boolean().optional(),
       },
     },
     async (input) => {
-      const base = `/channels/${input.channelId}/episodes/${input.episodeId}`;
+      const { channelId, episodeId } = input;
       try {
         if (input.mode === 'stage') {
           if (!input.stage) return fail('stage is required when mode is "stage"');
-          return ok(await craft.studio(`${base}/pipeline/${input.stage}/run`, {
-            method: 'POST',
-            body: {},
-          }));
+          return ok(
+            await craft.studio(
+              path`/channels/${channelId}/episodes/${episodeId}/pipeline/${input.stage}/run`,
+              { method: 'POST', body: {} },
+            ),
+          );
         }
         if (input.mode === 'pipeline') {
-          return ok(await craft.studio(`${base}/pipeline/run`, { method: 'POST', body: {} }));
+          return ok(
+            await craft.studio(
+              path`/channels/${channelId}/episodes/${episodeId}/pipeline/run`,
+              { method: 'POST', body: {} },
+            ),
+          );
         }
-        // mode === 'audio': TTS requires the script to be in review/final status.
-        const episode = await craft.studio<Record<string, unknown>>(base);
-        const scriptId = (episode.scriptId ?? episode.script_id) as string | undefined;
+        // mode === 'audio': TTS requires the script in review/final status.
+        const detail = await craft.studio<{ episode?: { scriptId?: string } }>(
+          path`/channels/${channelId}/episodes/${episodeId}`,
+        );
+        const scriptId = detail.episode?.scriptId;
         if (scriptId) {
-          const script = await craft.studio<Record<string, unknown>>(
-            `/channels/${input.channelId}/scripts/${scriptId}`,
+          const script = await craft.studio<{ status?: string }>(
+            path`/channels/${channelId}/scripts/${scriptId}`,
           );
           if (script.status === 'draft') {
-            await craft.studio(`/channels/${input.channelId}/scripts/${scriptId}`, {
+            await craft.studio(path`/channels/${channelId}/scripts/${scriptId}`, {
               method: 'PUT',
               body: { status: 'review' },
             });
@@ -285,7 +321,14 @@ export function buildServer(token: string): McpServer {
         if (input.voiceName) body.voiceName = input.voiceName;
         if (input.withBackgroundMusic !== undefined)
           body.withBackgroundMusic = input.withBackgroundMusic;
-        return ok(await craft.studio(`${base}/audio-generate`, { method: 'POST', body }));
+        const result = await craft.studio(
+          path`/channels/${channelId}/episodes/${episodeId}/audio-generate`,
+          { method: 'POST', body },
+        );
+        return ok({
+          ...(result as object),
+          note: 'When this audio job completes, storyboard and assets run automatically and compositing is parked at needs_human for your edit. That continuation consumes AI budget.',
+        });
       } catch (err) {
         return asFail(err, `start_production (${input.mode})`);
       }
@@ -297,11 +340,11 @@ export function buildServer(token: string): McpServer {
     {
       title: 'List episodes',
       description: 'List episodes in a channel with their pipeline state.',
-      inputSchema: { channelId: z.string() },
+      inputSchema: { channelId: Id },
     },
     async ({ channelId }) => {
       try {
-        return ok(await craft.studio(`/channels/${channelId}/episodes`));
+        return ok(await craft.studio(path`/channels/${channelId}/episodes`));
       } catch (err) {
         return asFail(err, 'list_episodes');
       }
@@ -313,15 +356,14 @@ export function buildServer(token: string): McpServer {
     {
       title: 'Episode status',
       description:
-        'One episode: stage board (8 stages with statuses) plus polish gates (fact-check/humanize/audio). needs_human on compositing is normal (designed halt). Disputed fact-check claims pause audio until resumed from the Studio UI.',
-      inputSchema: { channelId: z.string(), episodeId: z.string() },
+        'One episode: stage board (8 stages with statuses) plus polish slots. needs_human on compositing after an audio run is the designed halt for your edit. Note fact-check/humanize show as "pending" unless they were actually run (Studio YOLO flow or the Studio UI) — plugin submissions do not trigger them.',
+      inputSchema: { channelId: Id, episodeId: Id },
     },
     async ({ channelId, episodeId }) => {
-      const base = `/channels/${channelId}/episodes/${episodeId}`;
       try {
         const [episode, polish] = await Promise.allSettled([
-          craft.studio(base),
-          craft.studio(`${base}/polish`),
+          craft.studio(path`/channels/${channelId}/episodes/${episodeId}`),
+          craft.studio(path`/channels/${channelId}/episodes/${episodeId}/polish`),
         ]);
         if (episode.status === 'rejected') throw episode.reason;
         return ok({
@@ -329,7 +371,11 @@ export function buildServer(token: string): McpServer {
           polish:
             polish.status === 'fulfilled'
               ? polish.value
-              : { unavailable: String(polish.reason) },
+              : {
+                  unavailable: true,
+                  status:
+                    polish.reason instanceof UpstreamError ? polish.reason.status : undefined,
+                },
         });
       } catch (err) {
         return asFail(err, 'episode_status');
@@ -342,11 +388,11 @@ export function buildServer(token: string): McpServer {
     {
       title: 'Get job',
       description: 'Check a dispatched job by jobId (returned by production kickoffs).',
-      inputSchema: { jobId: z.string() },
+      inputSchema: { jobId: Id },
     },
     async ({ jobId }) => {
       try {
-        return ok(await craft.studio(`/jobs/${jobId}`));
+        return ok(await craft.studio(path`/jobs/${jobId}`));
       } catch (err) {
         return asFail(err, 'get_job');
       }
@@ -358,12 +404,14 @@ export function buildServer(token: string): McpServer {
     {
       title: 'Episode cost (actuals)',
       description:
-        'Actual metered AI spend for an episode. Values in micros (divide by 1,000,000 for USD). Use to reconcile against estimate_cost.',
-      inputSchema: { channelId: z.string(), episodeId: z.string() },
+        'Actual metered AI spend for an episode, broken down by feature. Amounts are already in USD in the costUsd fields (items[].costUsd and total.costUsd) — do not convert. Use to reconcile against estimate_cost.',
+      inputSchema: { channelId: Id, episodeId: Id },
     },
     async ({ channelId, episodeId }) => {
       try {
-        return ok(await craft.studio(`/channels/${channelId}/episodes/${episodeId}/cost`));
+        return ok(
+          await craft.studio(path`/channels/${channelId}/episodes/${episodeId}/cost`),
+        );
       } catch (err) {
         return asFail(err, 'episode_cost');
       }
@@ -375,15 +423,16 @@ export function buildServer(token: string): McpServer {
     {
       title: 'Estimate cost from script length',
       description:
-        'Estimate runtime and production cost from script length: TTS by voice service, AI budget ceilings (audio-only vs full pipeline), storage, and marketplace buyer totals for gig quotes. Pass wordCount or full scriptContent (spoken-word count excludes stage directions/speaker prefixes).',
+        'Estimate runtime and production cost from script length: TTS by voice service, AI budget ranges (audio-only vs full pipeline), storage, and marketplace buyer totals for gig quotes. Pass wordCount or full scriptContent (spoken-word count excludes stage directions/speaker prefixes).',
       inputSchema: {
-        wordCount: z.number().int().positive().optional(),
-        scriptContent: z.string().optional(),
-        voiceService: z.string().optional().describe('edge|openai|elevenlabs|openedai|qwen'),
+        wordCount: z.number().int().positive().max(10_000_000).optional(),
+        scriptContent: ScriptText.optional(),
+        voiceService: z.string().max(40).optional().describe('edge|openai|elevenlabs|openedai|qwen'),
         mode: z.enum(['audio', 'pipeline']).default('audio'),
         withBackgroundMusic: z.boolean().optional(),
         marketplaceQuotesCents: z
           .array(z.number().int().positive())
+          .max(20)
           .optional()
           .describe('Flat seller quotes in cents to compute buyer totals (quote + 15% fee)'),
       },
@@ -403,7 +452,7 @@ export function buildServer(token: string): McpServer {
       title: 'Marketplace status for episode (experimental)',
       description:
         'Gigs and contracts anchored to a studio episode (hiring editors/voice-actors/animators). EXPERIMENTAL: the marketplace API is session-cookie-only today; until connector support lands this may return 401 — report that gracefully, do not retry.',
-      inputSchema: { episodeId: z.string() },
+      inputSchema: { episodeId: Id },
     },
     async ({ episodeId }) => {
       try {

@@ -27,11 +27,20 @@ export function estimateCost(input: EstimateInput) {
   const ttsCostUsd = ttsRate !== undefined ? (ttsChars / 1000) * ttsRate : null;
 
   const mode = input.mode ?? 'audio';
-  const pipelineCeilingUsd = Object.values(config.stageBudgetsUsd).reduce((a, b) => a + b, 0);
-  const aiCeilingUsd =
+  // Budgets are per iteration; agent stages add a reviewer pass each round.
+  const stageCost = (s: { budgetUsd: number; maxIterations: number; agent: boolean }) => ({
+    typical: s.budgetUsd + (s.agent ? config.reviewerBudgetUsd : 0),
+    worstCase: s.maxIterations * (s.budgetUsd + (s.agent ? config.reviewerBudgetUsd : 0)),
+  });
+  const stageNames =
     mode === 'pipeline'
-      ? pipelineCeilingUsd + config.polishBudgetUsd
-      : config.polishBudgetUsd;
+      ? Object.keys(config.stages)
+      : ['storyboard', 'assets']; // audio auto-chains into storyboard + assets
+  const perStage = Object.fromEntries(
+    stageNames.map((name) => [name, stageCost(config.stages[name]!)]),
+  );
+  const aiTypicalUsd = Object.values(perStage).reduce((a, s) => a + s.typical, 0);
+  const aiWorstCaseUsd = Object.values(perStage).reduce((a, s) => a + s.worstCase, 0);
 
   const storageGb = runtimeMinutes * config.videoGbPerMinute;
   const storageUsdPerMonth = storageGb * config.storageUsdPerGbMonth;
@@ -44,7 +53,10 @@ export function estimateCost(input: EstimateInput) {
 
   const notes: string[] = [
     `Runtime assumes ${config.wordsPerMinute} spoken words/minute (CRAFT's pacing constant).`,
-    'AI figures are budget CEILINGS enforced by the orchestrator, not prices; actual spend is usually lower — reconcile with the episode_cost tool after production.',
+    'AI budgets are enforced PER ITERATION, not per stage: typicalUsd assumes one pass per stage, worstCaseUsd assumes every stage exhausts its iteration limit. Neither is a price — reconcile with episode_cost after production.',
+    mode === 'audio'
+      ? 'Audio mode: TTS itself has no AI-stage cost, but when the audio job completes the platform auto-runs storyboard + assets — those are included above.'
+      : 'Pipeline mode covers all agent stages; the run halts for human review before publish.',
   ];
   if (ttsRate === undefined) {
     notes.push(
@@ -66,9 +78,9 @@ export function estimateCost(input: EstimateInput) {
     tts: { service: voice, characters: ttsChars, costUsd: ttsCostUsd },
     ai: {
       mode,
-      ceilingUsd: aiCeilingUsd,
-      stageBudgetsUsd: mode === 'pipeline' ? config.stageBudgetsUsd : undefined,
-      polishBudgetUsd: config.polishBudgetUsd,
+      typicalUsd: Math.round(aiTypicalUsd * 100) / 100,
+      worstCaseUsd: Math.round(aiWorstCaseUsd * 100) / 100,
+      perStage,
     },
     storage: {
       estimatedGb: Math.round(storageGb * 100) / 100,

@@ -1,11 +1,9 @@
 {
   "name": "craft",
+  "description": "Claude plugins for CRAFT Studio: chat-first discovery, drafting, submission, tracking, and cost estimation.",
   "owner": {
     "name": "Mossworks Labs",
     "url": "https://mossworks.io"
-  },
-  "metadata": {
-    "pluginRoot": "./plugins"
   },
   "plugins": [
     {

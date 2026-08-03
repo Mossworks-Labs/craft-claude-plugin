@@ -39,8 +39,11 @@ under 200 characters so caption chunking stays clean.
 Format rules (these come from CRAFT's parser, not style preference):
 
 - `[square brackets]` = stage directions. They are stripped before TTS and
-  excluded from the word count. Put all visual/editing instructions there.
-- `**Name:**` at line start = speaker prefix. Excluded from word count.
+  excluded from the editor's spoken-word counter. Put all visual/editing
+  instructions there.
+- `**Name:**` at line start = speaker prefix. Also excluded from the spoken
+  count. (The raw `word_count` stored on the script row counts every token,
+  directions included, so expect it to read higher than the spoken count.)
 - `---` on its own line = section divider. Sections become TTS/caption units.
 - Sentences longer than ~200 characters get auto-split for caption alignment;
   write shorter sentences so the splits land where you want them.
@@ -50,8 +53,9 @@ Format rules (these come from CRAFT's parser, not style preference):
 
 - **There is no hard length limit.** Write to the content's natural length.
   Transport accepts scripts up to ~10 MB (over a million words).
-- Targets shown in the Studio UI are guidance only: `short` ≈ 150 spoken words,
-  `long` ≈ 1200–2000 spoken words. Exceeding them is fine when the material
+- Targets shown in the Studio UI are guidance only: the editor's progress meter
+  aims at 150 spoken words for `short` and 1,500 for `long` (its AI write
+  prompts ask for 1200–2000). Exceeding them is fine when the material
   justifies it — say so explicitly to the user when you do.
 - Pacing math CRAFT uses everywhere: **150 spoken words ≈ 1 minute** of runtime.
   Quote the estimated runtime (`spoken words ÷ 150`) whenever you deliver a draft.
@@ -67,10 +71,12 @@ seamless. No intro, no outro, no channel plugs.
 
 ## Quality bar
 
-- Every factual claim you include will be machine fact-checked downstream
-  (disputed claims pause the pipeline for human review). Write checkable,
-  sourced claims; when uncertain, attribute ("according to …").
-- The humanize pass rewrites AI-sounding passages. Pre-empt it: vary sentence
-  rhythm, use concrete specifics, cut filler transitions.
+- Scripts submitted through this plugin are **not** automatically fact-checked
+  (that runs in Studio's YOLO flow or on demand in the Studio editor). So the
+  accuracy burden is yours: write checkable, sourced claims and attribute when
+  uncertain ("according to …"). Offer to have the user run Studio's fact-check
+  before production on claim-heavy scripts.
+- Studio's humanize pass rewrites AI-sounding passages when run. Pre-empt it:
+  vary sentence rhythm, use concrete specifics, cut filler transitions.
 - Revisions: prefer updating the existing script (`update_script` tool) over
   submitting a new one — duplicate scripts pile up on the user's kanban.

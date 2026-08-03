@@ -33,21 +33,26 @@ Spoken words exclude [stage directions], **Speaker:** prefixes, headers, and
 
 Background music (MusicGen) is self-hosted: no per-use fee.
 
-**AI pipeline** — per-stage budget *ceilings* (the orchestrator cuts a stage
-off at its budget; actual spend is usually well below):
+**AI pipeline.** Budgets are enforced **per iteration**, not per stage: the
+orchestrator cuts off a single agent invocation at its budget, and a stage may
+run several iterations, each followed by a $0.50 producer-review pass.
 
-| Stage | Ceiling |
-|---|---|
-| research | $2.00 |
-| script | $3.00 |
-| storyboard | $2.00 |
-| assets | $3.00 |
-| compositing | $3.00 |
-| review | $1.00 |
-| **full pipeline** | **≈ $14.00** |
+| Stage | Budget/iteration | Max iterations | Worst case |
+|---|---|---|---|
+| research | $2.00 | 2 | $5.00 |
+| script | $3.00 | 3 | $10.50 |
+| storyboard | $2.00 | 2 | $5.00 |
+| assets | $3.00 | 1 | $3.50 |
+| compositing | $3.00 | 1 | $3.50 |
+| review | $1.00 | 1 | $1.00 |
+| **full pipeline** | — | — | **≈ $16.50 typical / $28.50 worst case** |
 
-Script polish only (fact-check + humanize, runs on every submission that starts
-production): budget ≈ $0.50. Actuals after the fact: `episode_cost` tool.
+The audio auto-continuation (storyboard + assets after TTS) is ≈ $6.00 typical
+/ $8.50 worst case — quote that whenever the user starts audio.
+
+Fact-check and humanize are **not** dispatched by plugin submissions (they run
+in Studio's YOLO flow or from the Studio UI), and they carry no enforced budget;
+when run, typical spend is well under $1. Actuals: the `episode_cost` tool.
 
 **Marketplace gigs** (hiring humans for the episode): all prices are flat,
 in integer cents. The seller's quote is what the seller receives; the **buyer
@@ -65,15 +70,16 @@ runtime minute as a rough planning figure.
 
 - Runtime: 2400 ÷ 150 = **16 min**
 - TTS: 2400 × 6 = 14,400 chars → 14.4 × $0.15 = **$2.16**
-- AI pipeline ceiling: **$14.00** (typical actuals lower)
+- AI pipeline: **≈ $16.50 typical, $28.50 worst case**
 - Storage: 16 × 0.08 = 1.3 GB → **$0.02/month**
-- Total: **≤ ~$16 + storage**; with `edge` voice instead: **≤ ~$14**
+- Total: **≈ $19 typical, ≤ $31 worst case**; with `edge` voice: **≈ $16.50 / ≤ $28.50**
 
 ## Rules
 
 - Length is never a reason to reject a script — cost scales linearly and the
   user decides. Present the numbers, including the cheap paths (edge voice,
   audio-only mode).
-- Distinguish **ceilings** (pipeline budgets) from **metered** costs (TTS) from
-  **quotes** (gigs). Don't present a ceiling as a price.
+- Distinguish **budgets** (per-iteration AI caps — give typical *and* worst
+  case, never a single number) from **metered** costs (TTS) from **quotes**
+  (gigs). Don't present a budget as a price.
 - After production, reconcile with `episode_cost` actuals when asked.

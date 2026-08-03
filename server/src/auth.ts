@@ -14,7 +14,7 @@ import { config } from './config.js';
 
 export interface CraftAuth {
   token: string;
-  claims: JWTPayload & { azp?: string; preferred_username?: string };
+  claims: JWTPayload & { azp?: string; typ?: string; preferred_username?: string };
 }
 
 declare module 'express-serve-static-core' {
@@ -42,11 +42,9 @@ function audienceOk(claims: CraftAuth['claims']): boolean {
   if (config.allowedAudiences.includes('*')) return true;
   const aud = Array.isArray(claims.aud) ? claims.aud : claims.aud ? [claims.aud] : [];
   const candidates = new Set([...aud, ...(claims.azp ? [claims.azp] : [])]);
-  // The resource identifier itself is always acceptable as an audience.
-  return (
-    config.allowedAudiences.some((a) => candidates.has(a)) ||
-    candidates.has(config.publicBaseUrl)
-  );
+  // Exactly the configured allow-list — config appends the resource
+  // identifier itself only when MCP_ACCEPT_RESOURCE_AUDIENCE is set.
+  return config.allowedAudiences.some((a) => candidates.has(a));
 }
 
 export async function requireAuth(
@@ -63,8 +61,15 @@ export async function requireAuth(
   try {
     const { payload } = await jwtVerify(token, jwks, {
       issuer: config.keycloakIssuerUrl,
+      algorithms: ['RS256', 'ES256'],
     });
     const claims = payload as CraftAuth['claims'];
+    // Keycloak stamps typ=Bearer on access tokens; refuse ID tokens, which
+    // are not API credentials even though they verify against the same JWKS.
+    if (claims.typ !== undefined && claims.typ !== 'Bearer') {
+      challenge(res, 'invalid_token', `Expected an access token (typ=Bearer), got typ=${String(claims.typ)}`);
+      return;
+    }
     if (!audienceOk(claims)) {
       challenge(
         res,

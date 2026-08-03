@@ -61,6 +61,11 @@ pipeline the Studio UI uses.
 The plugin bundles the connector endpoint (`plugins/craft/.mcp.json`), so one
 install covers both. Authentication opens in your browser on first use.
 
+`owner/repo` shorthand clones over SSH. Without a GitHub SSH key in your
+ssh-agent, use the HTTPS URL instead — `/plugin marketplace add
+https://github.com/Mossworks-Labs/craft-claude-plugin` — or set
+`CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`.
+
 ## What you can do
 
 | Say | What happens |
@@ -90,10 +95,11 @@ long scripts may need polish run in parts until that cap is lifted.
 ## Cost model
 
 Runtime is priced at CRAFT's own pacing constant (150 spoken words ≈ 1 min).
-TTS is metered per character (edge/self-hosted voices are free), pipeline AI
-stages have hard budget ceilings (≈ $14 for the full 8-stage run), marketplace
-gigs are flat quotes + 15% buyer fee. `estimate_cost` returns the breakdown;
-`episode_cost` returns metered actuals afterwards. Details in
+TTS is metered per character (edge/self-hosted voices are free); pipeline AI
+stages have per-iteration budgets (a full 8-stage run is ≈ $16.50 typical,
+$28.50 worst case); marketplace gigs are flat quotes + 15% buyer fee.
+`estimate_cost` returns the breakdown; `episode_cost` returns metered actuals
+afterwards. Details in
 [`plugins/craft/skills/estimate/SKILL.md`](plugins/craft/skills/estimate/SKILL.md).
 
 ## Self-hosting the connector

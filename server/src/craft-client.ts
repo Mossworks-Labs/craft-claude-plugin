@@ -10,10 +10,33 @@ export class UpstreamError extends Error {
   constructor(
     public readonly status: number,
     public readonly body: string,
+    /** Kept for server-side logging only — never put this in a message that
+     * reaches the client; it names internal cluster services. */
     public readonly url: string,
   ) {
-    super(`Upstream ${status} from ${url}: ${body.slice(0, 500)}`);
+    super(`Upstream ${status}: ${body.slice(0, 500)}`);
   }
+}
+
+/** Opaque-id shape accepted in URL path positions. Ids in CRAFT are uuids or
+ * slugs; anything outside this set could escape the path (`../`), start a
+ * query (`?`) or truncate it (`#`). */
+export const ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+function assertId(value: string, what: string): string {
+  if (!ID_PATTERN.test(value) || value.includes('..')) {
+    throw new Error(`Invalid ${what}: must match ${ID_PATTERN} and contain no dot-segments`);
+  }
+  return value;
+}
+
+/** Build a path from literal segments; every interpolated id is validated and
+ * encoded, so no caller-supplied value can alter the request's shape. */
+export function path(strings: TemplateStringsArray, ...ids: string[]): string {
+  return strings.reduce((acc, lit, i) => {
+    if (i === 0) return lit;
+    return acc + encodeURIComponent(assertId(ids[i - 1]!, 'id')) + lit;
+  }, '');
 }
 
 export class CraftClient {
@@ -21,10 +44,16 @@ export class CraftClient {
 
   private async request<T>(
     base: string,
-    path: string,
+    reqPath: string,
     init?: { method?: string; body?: unknown; query?: Record<string, string | undefined> },
   ): Promise<T> {
-    const url = new URL(base.replace(/\/$/, '') + path);
+    const baseUrl = new URL(base.replace(/\/$/, '') + '/');
+    const url = new URL(baseUrl.pathname.replace(/\/$/, '') + reqPath, baseUrl);
+    // Defence in depth: even with validated ids, never let a constructed URL
+    // leave the configured origin + base path.
+    if (url.origin !== baseUrl.origin || !url.pathname.startsWith(baseUrl.pathname.replace(/\/$/, ''))) {
+      throw new Error('Refusing to call outside the configured upstream base');
+    }
     for (const [k, v] of Object.entries(init?.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, v);
     }
@@ -48,33 +77,34 @@ export class CraftClient {
     }
   }
 
-  studio<T>(path: string, init?: Parameters<CraftClient['request']>[2]): Promise<T> {
-    return this.request<T>(config.studioBaseUrl, path, init);
+  studio<T>(p: string, init?: Parameters<CraftClient['request']>[2]): Promise<T> {
+    return this.request<T>(config.studioBaseUrl, p, init);
   }
 
-  marketplace<T>(path: string, init?: Parameters<CraftClient['request']>[2]): Promise<T> {
-    return this.request<T>(config.marketplaceBaseUrl, path, init);
+  marketplace<T>(p: string, init?: Parameters<CraftClient['request']>[2]): Promise<T> {
+    return this.request<T>(config.marketplaceBaseUrl, p, init);
   }
 }
 
-/** Slug rule mirrored from the Studio UI's Discover handoff. */
-export function slugify(title: string): string {
-  const s = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60);
-  return s || `ep-${Date.now()}`;
-}
-
-/** Spoken-word count mirrored from the Studio script editor: stage directions,
- * speaker prefixes, headers and dividers don't count. */
+/** Spoken-word count — a port of the Studio script editor's live counter
+ * (craft-studio ScriptEditor.tsx), so the number we quote matches what the
+ * user sees in the editor. Note this is NOT the naive `word_count` the API
+ * stores on the script row, which counts every token including directions.
+ *
+ * Deliberately bug-compatible with the editor: only h1-h3 are stripped, the
+ * markers must sit at column 0, and the replacement order is preserved.
+ *
+ * One safe deviation: [^:\n] and [ \t] replace the editor's [^:] and \s,
+ * which match newlines and turn these patterns quadratic on adversarial
+ * input. A speaker prefix is single-line, so real counts are unaffected. */
 export function spokenWordCount(content: string): number {
   const cleaned = content
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/^\s*#{1,6}\s.*$/gm, ' ')
-    .replace(/^\s*---\s*$/gm, ' ')
-    .replace(/^\s*\*\*[^*\n]{1,40}:\*\*\s*/gm, '')
-    .replace(/\*\*\([^)]*\)\*\*/g, ' ');
-  return cleaned.split(/\s+/).filter(Boolean).length;
+    .replace(/\*\*?\([^)]*\)\*\*?/g, '')
+    .replace(/\*\[[^\]]*\]\*/g, '')
+    .replace(/\*\*\[[^\]]*\]\*\*/g, '')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/^#{1,3}[ \t]+.*/gm, '')
+    .replace(/^---$/gm, '')
+    .replace(/^\*\*[^:\n]+:\*\*[ \t]*/gm, '');
+  return cleaned.trim().split(/\s+/).filter(Boolean).length;
 }
