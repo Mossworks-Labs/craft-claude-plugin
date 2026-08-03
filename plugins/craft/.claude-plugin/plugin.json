@@ -1,0 +1,10 @@
+{
+  "name": "craft",
+  "displayName": "CRAFT Studio",
+  "description": "Chat-first discovery, drafting, submission, tracking, and cost estimation for CRAFT Studio. Develop episode ideas in conversation with Claude, draft scripts in CRAFT's format, submit them into the production pipeline, track their progress, and estimate what a script will cost to produce.",
+  "version": "0.1.0",
+  "author": { "name": "Mossworks Labs", "url": "https://mossworks.io" },
+  "homepage": "https://github.com/Mossworks-Labs/craft-claude-plugin",
+  "repository": "https://github.com/Mossworks-Labs/craft-claude-plugin",
+  "license": "MIT"
+}

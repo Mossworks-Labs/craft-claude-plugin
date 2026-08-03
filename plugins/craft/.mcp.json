@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "craft": {
+      "type": "http",
+      "url": "https://preprod.mossworks.io/api/mcp"
+    }
+  }
+}

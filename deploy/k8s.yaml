@@ -1,0 +1,77 @@
+# craft-mcp — in-cluster deployment (namespace mossworks).
+# Talks to the studio BFF service directly; exposed publicly at /api/mcp via
+# the existing apex ingress (see the IngressRoute note at the bottom).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: craft-mcp
+  labels: { app: craft-mcp }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: craft-mcp }
+  template:
+    metadata:
+      labels: { app: craft-mcp }
+    spec:
+      containers:
+        - name: mcp
+          image: ghcr.io/mossworks-labs/craft-mcp:main
+          ports: [{ containerPort: 8090 }]
+          env:
+            - name: PUBLIC_BASE_URL
+              value: https://preprod.mossworks.io/api/mcp
+            - name: KEYCLOAK_ISSUER_URL
+              value: https://login-preprod.mossworks.io/realms/mossworks
+            - name: MCP_ALLOWED_AUDIENCES
+              value: craft-mcp
+            - name: STUDIO_BASE_URL
+              value: http://craft-studio:8080
+            - name: MARKETPLACE_BASE_URL
+              value: http://craft-marketplace:8084/api
+          readinessProbe:
+            httpGet: { path: /health, port: 8090 }
+          livenessProbe:
+            httpGet: { path: /health, port: 8090 }
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: craft-mcp
+spec:
+  selector: { app: craft-mcp }
+  ports:
+    - port: 8090
+      targetPort: 8090
+---
+# Traefik route: mirrors the existing /api/<backend> apex pattern
+# (Prefix match + StripPrefix middleware from the baseline chart).
+# If deploying via the api helm chart instead, add to apiIngress.routes:
+#   - path: mcp
+#     service: craft-mcp
+#     port: 8090
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: craft-mcp
+spec:
+  entryPoints: [web]
+  routes:
+    - match: Host(`preprod.mossworks.io`) && PathPrefix(`/api/mcp`)
+      kind: Rule
+      middlewares:
+        - name: apex-strip-api-mcp
+      services:
+        - name: craft-mcp
+          port: 8090
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: apex-strip-api-mcp
+spec:
+  stripPrefix:
+    prefixes: ['/api/mcp']

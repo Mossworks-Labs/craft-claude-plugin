@@ -1,0 +1,27 @@
+{
+  "name": "craft-mcp",
+  "version": "0.1.0",
+  "description": "Remote MCP server bridging Claude (claude.ai custom connector / Claude Code) to CRAFT Studio: submit scripts into the production pipeline, track episodes, estimate costs.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsc --watch & node --watch dist/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.0",
+    "express": "^4.21.2",
+    "jose": "^5.9.6",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.5",
+    "typescript": "^5.7.2"
+  }
+}
