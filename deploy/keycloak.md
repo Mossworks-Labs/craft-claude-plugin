@@ -3,11 +3,10 @@
 The connector authenticates users against the existing CRAFT realm. One new
 **public** OAuth client is needed, plus one env change on the studio BFF.
 
-> **Neither step is optional, and step 1 is not done on preprod yet.** Until a
-> `craft-mcp` client exists, no client capable of the connector's OAuth flow is
-> in the realm: the per-environment SPA client (`craft-studio-stage-us`) is
-> confidential and its redirect URIs don't include `claude.ai`, so it cannot
-> stand in. Verify with:
+> **Neither step is optional.** Until a `craft-mcp` client exists, no client
+> capable of the connector's OAuth flow is in the realm: the per-environment SPA
+> client (`craft-studio-stage-us`) is confidential and its redirect URIs don't
+> include `claude.ai`, so it cannot stand in. Verify with:
 >
 > ```bash
 > curl -s -o /dev/null -w '%{http_code}\n' \
@@ -19,11 +18,21 @@ The connector authenticates users against the existing CRAFT realm. One new
 
 ## 1. Create the `craft-mcp` client (realm `mossworks`)
 
-**If the realm is Pulumi-managed (as preprod's is — `infra/sso`), add the client
-to the realm program** (`infra/sso/src/keycloak.ts`) and deploy the stack.
-Anything created by hand in the admin console is reverted the next time the
-stack reconciles. The console/`kcadm` forms below are for realms that aren't
-under IaC.
+**The Pulumi realm program (`infra/sso/src/keycloak.ts`) creates this client**,
+along with an audience mapper that stamps `aud: craft-mcp` on the access token.
+For preprod and prod the step is therefore a deploy, not a console edit:
+
+```bash
+cd infra/sso && pulumi up --stack preprod
+```
+
+Do **not** create it by hand on a Pulumi-managed realm. It isn't only that
+console edits get reverted — Pulumi doesn't adopt a resource it didn't create,
+so a hand-made `craft-mcp` makes the next `pulumi up` fail on a client-already-
+exists conflict until someone imports it.
+
+The console and `kcadm` forms below are for realms that aren't under IaC, and
+as a reference for what the program creates.
 
 Admin console → Clients → Create:
 
@@ -113,13 +122,25 @@ add a client scope with an **Audience** mapper (included client audience:
 `aud=craft-mcp` explicitly. Without the mapper, validation falls back to
 `azp=craft-mcp`, which Keycloak sets automatically.
 
-## Alternative: Dynamic Client Registration
+## Why Dynamic Client Registration is not a fallback
 
-claude.ai can also register its own client automatically if the realm enables
-anonymous DCR (Realm settings → Client registration). That avoids step 1 but
-means every connected user creates a Keycloak client, and the studio BFF's
-azp allow-list won't match those generated client ids — you would need the
-audience-mapper approach applied realm-wide. The static `craft-mcp` client is
-simpler and is the supported path: users paste the client ID under
-**Advanced settings** when adding the connector only if claude.ai does not
-discover it automatically.
+Keycloak advertises a `registration_endpoint` in its OIDC discovery document,
+which makes it look as though claude.ai could register its own client and skip
+step 1 entirely. It can't, on a default realm — the built-in **Trusted Hosts**
+client-registration policy rejects anonymous registration:
+
+```console
+$ curl -X POST https://login-preprod.mossworks.io/realms/mossworks/clients-registrations/openid-connect \
+    -H 'content-type: application/json' -d '{"client_name":"probe", …}'
+{"error":"insufficient_scope","error_description":"Policy 'Trusted Hosts' rejected request
+ to client-registration service. Details: Host not trusted."}
+```
+
+Relaxing that policy would also be the wrong trade: every connected user would
+mint their own Keycloak client with an unpredictable id, and the studio BFF
+matches on `azp`, so the allow-list in step 2 could never be written. You would
+have to push every deployment onto realm-wide audience mapping to compensate.
+
+The static `craft-mcp` client is the supported path. Users only need to paste
+the client ID under **Advanced settings** in the rare case claude.ai doesn't
+pick it up from the endpoint's metadata.

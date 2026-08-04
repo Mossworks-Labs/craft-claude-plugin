@@ -34,23 +34,62 @@ Claude researches with web search, develops the idea with you, writes the
 script — at whatever length the content deserves — and submits it to the same
 pipeline the Studio UI uses.
 
-## Install
+## Setup
 
-### claude.ai (web / desktop)
+### The two halves, and which one is the login
 
-1. **Connector** — Settings → Connectors → *Add custom connector* → paste:
+The plugin and the connector do different jobs, and only one of them signs you
+in:
 
-   ```
-   https://preprod.mossworks.io/api/mcp
-   ```
+| | What it is | What it gives you |
+|---|---|---|
+| **Plugin** (skills) | Instructions bundled into Claude | Claude *knows* the CRAFT workflow — script format, pacing, what a good hook looks like |
+| **Connector** (MCP server) | An authenticated HTTPS endpoint | Claude can *act* on your account — read channels, submit scripts, start production |
 
-   Sign in with your CRAFT account when prompted (standard OAuth; if asked for
-   a client ID under Advanced settings, use `craft-mcp`).
+**The connector is the login.** Adding it runs an OAuth sign-in against the
+same Keycloak account you use for Studio, and the resulting token is what every
+tool call carries. The plugin holds no credentials and cannot reach your
+account on its own.
 
-2. **Plugin** — install the `craft` plugin from this marketplace repo
-   (`Mossworks-Labs/craft-claude-plugin`) via the plugins UI, or just use the
-   connector alone — the skills make Claude better at the workflow, the
-   connector is what makes it able to act.
+So: the connector alone is a working setup (Claude can do everything, it just
+improvises the craft). The plugin alone is not — Claude will happily discuss
+your video and then have no way to submit it. Install both; install the
+connector first.
+
+### Before you start
+
+- A CRAFT account you can sign into at [preprod.mossworks.io](https://preprod.mossworks.io).
+- The channel you want to publish to already created in Studio. The connector
+  works against existing channels; it doesn't create them.
+
+### claude.ai (web and desktop)
+
+**1. Add the connector.**
+
+Settings → Connectors → *Add custom connector*, and paste:
+
+```
+https://preprod.mossworks.io/api/mcp
+```
+
+Claude discovers the rest on its own — it calls the endpoint, reads the
+`WWW-Authenticate` challenge that comes back, follows it to the CRAFT identity
+server, and starts the sign-in. You should land on the Mossworks login page
+within a second or two.
+
+Sign in with your normal CRAFT credentials and approve the access request. If
+the connector's advanced settings ask for a **client ID**, use `craft-mcp` —
+most of the time you won't be asked, because the endpoint advertises it.
+
+The connector shows as connected when it's done. Nothing is stored on our side:
+the server holds no credentials of its own and forwards your token to the CRAFT
+API for the life of the request.
+
+**2. Add the plugin.**
+
+Install the `craft` plugin from this repo (`Mossworks-Labs/craft-claude-plugin`)
+through the plugins UI. This is the part that teaches Claude the workflow; it
+needs no separate sign-in.
 
 ### Claude Code
 
@@ -59,13 +98,35 @@ pipeline the Studio UI uses.
 /plugin install craft@craft
 ```
 
-The plugin bundles the connector endpoint (`plugins/craft/.mcp.json`), so one
-install covers both. Authentication opens in your browser on first use.
+One install covers both halves — the plugin bundles the connector endpoint in
+[`plugins/craft/.mcp.json`](plugins/craft/.mcp.json). The browser opens for
+sign-in the first time Claude actually calls a tool, not at install time, so
+don't be surprised when `/plugin install` finishes without asking for anything.
 
 `owner/repo` shorthand clones over SSH. Without a GitHub SSH key in your
 ssh-agent, use the HTTPS URL instead — `/plugin marketplace add
 https://github.com/Mossworks-Labs/craft-claude-plugin` — or set
 `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`.
+
+### Check it worked
+
+Ask Claude:
+
+> Who am I on CRAFT, and what channels do I have?
+
+That calls `whoami` and `list_channels`. Getting your own username and your
+real channel list back means the whole chain is working — token minted, token
+accepted, API reachable. If Claude answers from thin air without naming your
+actual channels, the connector isn't connected.
+
+### When sign-in doesn't work
+
+| What you see | What it means | Fix |
+|---|---|---|
+| **"Client not found."** on the login page | The `craft-mcp` OAuth client is missing from the realm — nothing exists to sign you in against | Administrator: [`deploy/keycloak.md`](deploy/keycloak.md). It ships in the Pulumi realm program, so the fix is a deploy, not a console edit |
+| Login succeeds, then every tool call **401s** | The token is real but the CRAFT API is rejecting its client id | Administrator: add `craft-mcp` to the studio BFF's `KEYCLOAK_ALLOWED_CLIENTS` — **append**, never replace, or you lock out the app's own users too. See [`deploy/keycloak.md`](deploy/keycloak.md) |
+| Claude never reaches a login page | The endpoint URL is wrong, or the connector wasn't saved | Re-check the URL above. `curl -i https://preprod.mossworks.io/api/mcp` should return **401** with a `www-authenticate: Bearer …` header — that header is the connector working correctly, not an error |
+| Tools are listed but Claude won't use them | The skills aren't loaded | Install the plugin as well, or ask for a tool by name ("use `list_channels`") |
 
 ## What you can do
 
