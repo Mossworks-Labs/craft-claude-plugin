@@ -3,7 +3,27 @@
 The connector authenticates users against the existing CRAFT realm. One new
 **public** OAuth client is needed, plus one env change on the studio BFF.
 
+> **Neither step is optional, and step 1 is not done on preprod yet.** Until a
+> `craft-mcp` client exists, no client capable of the connector's OAuth flow is
+> in the realm: the per-environment SPA client (`craft-studio-stage-us`) is
+> confidential and its redirect URIs don't include `claude.ai`, so it cannot
+> stand in. Verify with:
+>
+> ```bash
+> curl -s -o /dev/null -w '%{http_code}\n' \
+>   "https://<keycloak-host>/realms/<realm>/protocol/openid-connect/auth?client_id=craft-mcp&response_type=code&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback"
+> ```
+>
+> `200` (the login form) means the client exists. `400` — body `Client not
+> found` — means it doesn't.
+
 ## 1. Create the `craft-mcp` client (realm `mossworks`)
+
+**If the realm is Pulumi-managed (as preprod's is — `infra/sso`), add the client
+to the realm program** (`infra/sso/src/keycloak.ts`) and deploy the stack.
+Anything created by hand in the admin console is reverted the next time the
+stack reconciles. The console/`kcadm` forms below are for realms that aren't
+under IaC.
 
 Admin console → Clients → Create:
 
@@ -39,20 +59,40 @@ The studio BFF's Bearer path checks the token's `azp`/`aud` against
 Until `craft-mcp` is in that list the BFF rejects every connector call with a
 401, so this step is not optional.
 
+> ⚠️ **Append to this list — never replace it.** It must keep whatever client
+> your own SPA tokens carry, or you lock every user out of the app, not just
+> the connector. On preprod that is `craft-studio-stage-us`. Read the current
+> value first:
+>
+> ```bash
+> kubectl -n mossworks get deploy craft-studio \
+>   -o jsonpath='{range .spec.template.spec.containers[0].env[?(@.name=="KEYCLOAK_ALLOWED_CLIENTS")]}{.value}{end}'
+> ```
+
 Preferred — set it in the api chart's values so it survives a redeploy:
 
 ```yaml
 auth:
   keycloak:
-    allowedClients: [studio, marketplace, mobile, craft-mcp]
+    allowedClients: [studio, marketplace, mobile, craft-studio-stage-us, craft-mcp]
 ```
 
 Or imperatively, for a quick trial:
 
 ```bash
 kubectl -n mossworks set env deploy/craft-studio \
-  KEYCLOAK_ALLOWED_CLIENTS=studio,marketplace,mobile,craft-mcp
+  KEYCLOAK_ALLOWED_CLIENTS=studio,marketplace,mobile,craft-studio-stage-us,craft-mcp
 ```
+
+> **The two forms don't compose.** The helm value renders into the `craft-config`
+> ConfigMap, which reaches the pod via `envFrom`; a `kubectl set env` writes a
+> container-level `env` entry, and container `env` always wins over `envFrom`.
+> So if you set it imperatively first, the helm value silently does nothing
+> until you clear the override:
+>
+> ```bash
+> kubectl -n mossworks set env deploy/craft-studio KEYCLOAK_ALLOWED_CLIENTS-
+> ```
 
 > **Check what your realm actually stamps as `azp` before assuming the default
 > works.** Preprod's per-environment SPA client is `craft-studio-stage-us`, and
