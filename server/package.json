@@ -1,6 +1,6 @@
 {
   "name": "craft-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Remote MCP server bridging Claude (claude.ai custom connector / Claude Code) to CRAFT Studio: submit scripts into the production pipeline, track episodes, estimate costs.",
   "license": "MIT",
   "type": "module",

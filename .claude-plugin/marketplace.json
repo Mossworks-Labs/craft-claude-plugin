@@ -11,7 +11,7 @@
       "source": "./plugins/craft",
       "displayName": "CRAFT Studio",
       "description": "Chat-first discovery, drafting, submission, tracking, and cost estimation for CRAFT Studio. Replaces the in-app YouTube discovery flow: develop episode ideas in conversation, then push them straight into the production pipeline.",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "author": { "name": "Mossworks Labs" },
       "homepage": "https://github.com/Mossworks-Labs/craft-claude-plugin",
       "repository": "https://github.com/Mossworks-Labs/craft-claude-plugin",

@@ -39,7 +39,7 @@ function asFail(err: unknown, context: string, extra?: Record<string, unknown>):
 /** Build a per-request MCP server whose tools act as the authenticated user. */
 export function buildServer(token: string): McpServer {
   const craft = new CraftClient(token);
-  const server = new McpServer({ name: 'craft-mcp', version: '0.1.0' });
+  const server = new McpServer({ name: 'craft-mcp', version: '0.1.1' });
 
   server.registerTool(
     'whoami',
