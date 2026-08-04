@@ -251,6 +251,140 @@ export function buildServer(token: string): McpServer {
   );
 
   server.registerTool(
+    'fact_check_script',
+    {
+      title: 'Fact-check a script',
+      description:
+        "Run CRAFT's fact-checker over a script: extracts factual claims and rates each verified/unverified/disputed/opinion with confidence, source and explanation. The result is cached on the script row, so the Studio editor's Facts tab shows exactly what you get back. Pass channelId + scriptId and the content is fetched server-side. Disputed claims are the actionable output — surface them to the user before production.",
+      inputSchema: {
+        channelId: Id,
+        scriptId: Id,
+        modelId: z.string().max(80).optional().describe('Defaults to the channel/stage model'),
+        scriptContent: ScriptText.optional().describe('Overrides the stored script content'),
+      },
+    },
+    async ({ channelId, scriptId, modelId, scriptContent }) => {
+      try {
+        let content = scriptContent;
+        if (!content) {
+          const script = await craft.studio<{ content?: string }>(
+            path`/channels/${channelId}/scripts/${scriptId}`,
+          );
+          content = script.content ?? '';
+        }
+        if (!content.trim()) return fail('Script has no content to fact-check');
+        const result = await craft.studio<{ claims?: Array<{ status?: string }> }>(
+          '/ai/fact-check',
+          { method: 'POST', body: { scriptContent: content, modelId, scriptId, channelId } },
+        );
+        const disputed = (result.claims ?? []).filter((c) => c.status === 'disputed').length;
+        return ok({ ...result, disputedCount: disputed });
+      } catch (err) {
+        return asFail(err, 'fact_check_script');
+      }
+    },
+  );
+
+  server.registerTool(
+    'humanize_script',
+    {
+      title: 'Humanize a script',
+      description:
+        "Run CRAFT's humanize pass: finds AI-sounding passages and rewrites them, returning each passage (original, rewritten, reason, status) plus a full rewrittenScript. The analysis is cached on the script row. By default this does NOT change the script — review the passages with the user, then either call again with apply=true or use update_script. Set apply=true only with explicit consent; it overwrites the script content with rewrittenScript.",
+      inputSchema: {
+        channelId: Id,
+        scriptId: Id,
+        modelId: z.string().max(80).optional().describe('Defaults to the channel/stage model'),
+        apply: z
+          .boolean()
+          .default(false)
+          .describe('Write the rewritten script back to CRAFT (destructive — ask first)'),
+      },
+    },
+    async ({ channelId, scriptId, modelId, apply }) => {
+      try {
+        const script = await craft.studio<{ content?: string }>(
+          path`/channels/${channelId}/scripts/${scriptId}`,
+        );
+        const content = script.content ?? '';
+        if (!content.trim()) return fail('Script has no content to humanize');
+        const result = await craft.studio<{
+          passages?: Array<{ status?: string }>;
+          rewrittenScript?: string;
+          summary?: string;
+        }>('/ai/humanize', {
+          method: 'POST',
+          body: { scriptContent: content, modelId, scriptId, channelId },
+        });
+        const fixed = (result.passages ?? []).filter((p) => p.status === 'fixed').length;
+        const flagged = (result.passages ?? []).filter((p) => p.status === 'flagged').length;
+        let applied = false;
+        if (apply && result.rewrittenScript && result.rewrittenScript !== content) {
+          await craft.studio(path`/channels/${channelId}/scripts/${scriptId}`, {
+            method: 'PUT',
+            body: { content: result.rewrittenScript },
+          });
+          applied = true;
+        }
+        return ok({
+          ...result,
+          fixedCount: fixed,
+          flaggedCount: flagged,
+          applied,
+          note: applied
+            ? 'Script content replaced with the humanized rewrite.'
+            : 'Script unchanged — the rewrite is a proposal. Call again with apply=true (or use update_script) to commit it.',
+        });
+      } catch (err) {
+        return asFail(err, 'humanize_script');
+      }
+    },
+  );
+
+  server.registerTool(
+    'translate_script',
+    {
+      title: 'Translate a script',
+      description:
+        'Queue a bulk translation of a script into another locale, producing a new linked script. Returns { jobId } — poll with get_job. Fails fast with 503 if no bulk translation provider is configured for that locale.',
+      inputSchema: {
+        channelId: Id,
+        scriptId: Id,
+        targetLocale: z.string().min(2).max(16).describe('e.g. "es", "fr", "de"'),
+      },
+    },
+    async ({ channelId, scriptId, targetLocale }) => {
+      try {
+        return ok(
+          await craft.studio(path`/channels/${channelId}/scripts/${scriptId}/translate`, {
+            method: 'POST',
+            body: { targetLocale },
+          }),
+        );
+      } catch (err) {
+        return asFail(err, 'translate_script');
+      }
+    },
+  );
+
+  server.registerTool(
+    'list_models',
+    {
+      title: 'List available AI models',
+      description:
+        "Models this user can actually use, with a disabledReason for the rest (CRAFT live-probes each provider's key). Use before passing modelId to another tool, and to explain why a model is unavailable.",
+      inputSchema: { channelId: Id.optional() },
+    },
+    async ({ channelId }) => {
+      try {
+        return ok(await craft.studio('/ai/models', { query: { channelId } }));
+      } catch (err) {
+        return asFail(err, 'list_models');
+      }
+    },
+  );
+
+  server.registerTool(
     'start_production',
     {
       title: 'Start production',

@@ -71,12 +71,13 @@ seamless. No intro, no outro, no channel plugs.
 
 ## Quality bar
 
-- Scripts submitted through this plugin are **not** automatically fact-checked
-  (that runs in Studio's YOLO flow or on demand in the Studio editor). So the
-  accuracy burden is yours: write checkable, sourced claims and attribute when
-  uncertain ("according to …"). Offer to have the user run Studio's fact-check
-  before production on claim-heavy scripts.
-- Studio's humanize pass rewrites AI-sounding passages when run. Pre-empt it:
-  vary sentence rhythm, use concrete specifics, cut filler transitions.
+- Scripts submitted through this plugin are not fact-checked automatically, but
+  you can run CRAFT's fact-checker on demand once the script exists
+  (`fact_check_script` — see the `polish` skill). Write checkable, sourced
+  claims and attribute when uncertain ("according to …"), then offer to run it
+  on claim-heavy scripts.
+- CRAFT's humanize pass rewrites AI-sounding passages (`humanize_script`).
+  Pre-empt it: vary sentence rhythm, use concrete specifics, cut filler
+  transitions — a draft that survives humanize unchanged is the goal.
 - Revisions: prefer updating the existing script (`update_script` tool) over
   submitting a new one — duplicate scripts pile up on the user's kanban.
