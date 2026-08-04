@@ -1,10 +1,19 @@
-# craft-mcp — in-cluster deployment (namespace mossworks).
-# Talks to the studio BFF service directly; exposed publicly at /api/mcp via
-# the existing apex ingress (see the IngressRoute note at the bottom).
+# craft-mcp — in-cluster deployment.
+#
+# This is the manifest actually running on preprod (namespace `mossworks`),
+# not a sketch: it talks to the studio BFF over the cluster network and is
+# published at https://<apex>/api/mcp through the same apex-ingress pattern
+# every other CRAFT backend uses (Prefix match + StripPrefix middleware).
+#
+#   kubectl apply -f deploy/k8s.yaml
+#
+# Adjust for your cluster: the namespace, the apex host, the image-pull secret
+# name, and the TLS secret. Everything else is portable.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: craft-mcp
+  namespace: mossworks
   labels: { app: craft-mcp }
 spec:
   replicas: 1
@@ -14,64 +23,98 @@ spec:
     metadata:
       labels: { app: craft-mcp }
     spec:
+      # GHCR images are private to the org — without this the pod sits in
+      # ImagePullBackOff.
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: mcp
-          image: ghcr.io/mossworks-labs/craft-mcp:main
-          ports: [{ containerPort: 8090 }]
+          # Pin a released tag. `:main` moves, and with the default
+          # IfNotPresent policy a node that already cached it will never pick
+          # up a new build — bump this instead of relying on a floating tag.
+          image: ghcr.io/mossworks-labs/craft-mcp:0.1.1
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8090, name: http }]
           env:
+            # Must match the URL users paste into Claude exactly — it is
+            # echoed as the `resource` in the OAuth metadata document.
             - name: PUBLIC_BASE_URL
               value: https://preprod.mossworks.io/api/mcp
             - name: KEYCLOAK_ISSUER_URL
               value: https://login-preprod.mossworks.io/realms/mossworks
+            # Client ids accepted in the token's aud/azp. `craft-mcp` is the
+            # dedicated connector client (see keycloak.md); the second entry
+            # is the realm's existing preprod SPA client, kept so tokens
+            # minted by the app also work. Trim to just `craft-mcp` once the
+            # dedicated client is the only issuer you care about.
             - name: MCP_ALLOWED_AUDIENCES
-              value: craft-mcp
+              value: craft-mcp,craft-studio-stage-us
+            # In-cluster service address of the studio BFF. The apex ingress
+            # strips /api/studio before the BFF sees a request, so the
+            # in-cluster base carries no path prefix.
             - name: STUDIO_BASE_URL
               value: http://craft-studio:8080
             - name: MARKETPLACE_BASE_URL
               value: http://craft-marketplace:8084/api
           readinessProbe:
             httpGet: { path: /health, port: 8090 }
+            initialDelaySeconds: 3
           livenessProbe:
             httpGet: { path: /health, port: 8090 }
+            initialDelaySeconds: 10
           resources:
-            requests: { cpu: 50m, memory: 96Mi }
+            requests: { cpu: 25m, memory: 96Mi }
             limits: { memory: 256Mi }
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: craft-mcp
+  namespace: mossworks
 spec:
   selector: { app: craft-mcp }
   ports:
-    - port: 8090
+    - name: http
+      port: 8090
       targetPort: 8090
 ---
-# Traefik route: mirrors the existing /api/<backend> apex pattern
-# (Prefix match + StripPrefix middleware from the baseline chart).
-# If deploying via the api helm chart instead, add to apiIngress.routes:
-#   - path: mcp
-#     service: craft-mcp
-#     port: 8090
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
-metadata:
-  name: craft-mcp
-spec:
-  entryPoints: [web]
-  routes:
-    - match: Host(`preprod.mossworks.io`) && PathPrefix(`/api/mcp`)
-      kind: Rule
-      middlewares:
-        - name: apex-strip-api-mcp
-      services:
-        - name: craft-mcp
-          port: 8090
----
+# Strips /api/mcp so the server sees "/" — it serves the MCP endpoint at both
+# "/" and "/mcp" so either prefix arrangement works.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
   name: apex-strip-api-mcp
+  namespace: mossworks
 spec:
   stripPrefix:
     prefixes: ['/api/mcp']
+---
+# A plain Ingress (not a Traefik IngressRoute) so cert-manager issues the
+# certificate the same way it does for every other /api/<backend> route.
+# `apex-large-body` is the shared middleware that raises the request-size cap;
+# scripts ride inside MCP request bodies, so the default cap is too small.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: craft-api-mcp
+  namespace: mossworks
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: mossworks-apex-strip-api-mcp@kubernetescrd,mossworks-apex-large-body@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [preprod.mossworks.io]
+      secretName: craft-tls
+  rules:
+    - host: preprod.mossworks.io
+      http:
+        paths:
+          - path: /api/mcp
+            pathType: Prefix
+            backend:
+              service:
+                name: craft-mcp
+                port:
+                  number: 8090

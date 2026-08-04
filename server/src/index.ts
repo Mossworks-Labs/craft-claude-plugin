@@ -18,7 +18,7 @@ app.disable('x-powered-by');
 const jsonBody = express.json({ limit: config.maxBodySize });
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, name: 'craft-mcp', version: '0.1.0' });
+  res.json({ ok: true, name: 'craft-mcp', version: '0.1.1' });
 });
 
 // RFC 9728 protected-resource metadata. Served on every path suffix so it

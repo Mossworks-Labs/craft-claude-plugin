@@ -35,16 +35,34 @@ program instead so it survives reconciliation.
 ## 2. Allow craft-mcp tokens at the studio BFF
 
 The studio BFF's Bearer path checks the token's `azp`/`aud` against
-`KEYCLOAK_ALLOWED_CLIENTS` (default `studio,marketplace,mobile`). Extend it:
+`KEYCLOAK_ALLOWED_CLIENTS` (application default `studio,marketplace,mobile`).
+Until `craft-mcp` is in that list the BFF rejects every connector call with a
+401, so this step is not optional.
+
+Preferred — set it in the api chart's values so it survives a redeploy:
+
+```yaml
+auth:
+  keycloak:
+    allowedClients: [studio, marketplace, mobile, craft-mcp]
+```
+
+Or imperatively, for a quick trial:
 
 ```bash
 kubectl -n mossworks set env deploy/craft-studio \
   KEYCLOAK_ALLOWED_CLIENTS=studio,marketplace,mobile,craft-mcp
 ```
 
-(Or set it via helm values so it survives redeploys.)
+> **Check what your realm actually stamps as `azp` before assuming the default
+> works.** Preprod's per-environment SPA client is `craft-studio-stage-us`, and
+> because the realm program adds no audience mapper, tokens minted for the app
+> carry that as `azp` with `aud: account` — so they were being rejected by the
+> Bearer path even before this connector existed. Whatever client ids your
+> tokens actually carry have to appear in this list (and, correspondingly, in
+> the server's `MCP_ALLOWED_AUDIENCES`).
 
-> Note: verify the deployment's Keycloak issuer matches this server's
+> Verify the deployment's Keycloak issuer matches this server's
 > `KEYCLOAK_ISSUER_URL` — the BFF verifies tokens against the same realm JWKS.
 
 ## 3. Optional: audience mapper
