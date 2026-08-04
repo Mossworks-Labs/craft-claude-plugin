@@ -54,12 +54,11 @@ Voice services for `audio`: `edge` (free, default), `openai`, `elevenlabs`
 
 ## What happens after submission
 
-- **Fact-check and humanize do NOT run automatically on plugin submissions.**
-  They run in Studio's YOLO flow or on demand from the Studio script editor.
-  `episode_status` will show them as `pending` forever until someone runs them;
-  say so plainly rather than reporting the episode as blocked. If the user
-  wants the script checked, point them at Studio's fact-check button before
-  starting production.
+- **Fact-check and humanize do not run automatically on plugin submissions** —
+  but you can run them yourself with `fact_check_script` and `humanize_script`
+  (see the `polish` skill). Offer this after submitting, before production.
+  `episode_status` shows the polish slots as `pending` until they are run;
+  that means "not run", not "blocked" — say so plainly.
 - The `script` pipeline stage is marked complete at submission, so a later
   full-pipeline run won't hand the draft to the writer agent to rewrite. If
   `submit_to_studio` returns `scriptStageWarning`, that safeguard failed —

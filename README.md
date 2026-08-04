@@ -5,11 +5,12 @@ no YouTube login, no cookie refreshers, no length limits.
 
 This repo is two things that work together:
 
-1. **A Claude plugin** (`plugins/craft`) — five skills that teach Claude the
+1. **A Claude plugin** (`plugins/craft`) — six skills that teach Claude the
    CRAFT workflow: `discover` (chat-first idea development, replacing the
    in-app YouTube Discover page), `draft` (scripts in CRAFT's exact format),
-   `submit` (push idea → script → episode into the pipeline), `track`
-   (stages, jobs, spend, gigs), and `estimate` (cost from script length).
+   `submit` (push idea → script → episode into the pipeline), `polish`
+   (fact-check, humanize, translate), `track` (stages, jobs, spend, gigs), and
+   `estimate` (cost from script length).
 2. **A remote MCP server** (`server/`, published as
    `ghcr.io/mossworks-labs/craft-mcp`) — the bridge that lets Claude act on
    your CRAFT account. It validates your Keycloak login (OAuth 2.0 + PKCE) and
@@ -17,7 +18,7 @@ This repo is two things that work together:
 
 ```
 you ⇄ Claude (claude.ai / Claude Code)
-        │ skills: discover · draft · submit · track · estimate
+        │ skills: discover · draft · submit · polish · track · estimate
         │ MCP over HTTPS (your OAuth token)
         ▼
    craft-mcp  ──►  CRAFT studio API  ──►  production pipeline
@@ -73,6 +74,7 @@ https://github.com/Mossworks-Labs/craft-claude-plugin` — or set
 | "What should my next video be?" | `discover`: web research + idea candidates with hooks/angles |
 | "Write it up as a long-form script" | `draft`: CRAFT-format markdown, any length, runtime quoted |
 | "Send it to my channel" | `submit_to_studio`: idea + script + episode created, IDs returned |
+| "Fact-check it / make it sound less AI" | `polish`: claim-by-claim check, or humanize with a reviewable diff |
 | "Start the audio with the free voice" | `start_production`: promotes the script, kicks off TTS |
 | "Where are my episodes? What did that cost?" | `track`: stage board, polish gates, metered spend |
 | "What would a 5k-word script cost me?" | `estimate`: runtime, TTS, AI ceilings, gig fee math |
@@ -80,9 +82,10 @@ https://github.com/Mossworks-Labs/craft-claude-plugin` — or set
 ### Tools (MCP)
 
 `whoami` · `list_channels` · `list_scripts` · `get_script` ·
-`submit_to_studio` · `update_script` · `start_production` · `list_episodes` ·
-`episode_status` · `get_job` · `episode_cost` · `estimate_cost` ·
-`marketplace_episode_status` *(experimental)*
+`submit_to_studio` · `update_script` · `fact_check_script` ·
+`humanize_script` · `translate_script` · `list_models` · `start_production` ·
+`list_episodes` · `episode_status` · `get_job` · `episode_cost` ·
+`estimate_cost` · `marketplace_episode_status` *(experimental)*
 
 ## Script length
 
