@@ -5,7 +5,7 @@ The connector authenticates users against the existing CRAFT realm. One new
 
 > **Neither step is optional.** Until a `craft-mcp` client exists, no client
 > capable of the connector's OAuth flow is in the realm: the per-environment SPA
-> client (`craft-studio-stage-us`) is confidential and its redirect URIs don't
+> client (`<your-spa-client-id>`) is confidential and its redirect URIs don't
 > include `claude.ai`, so it cannot stand in. Verify with:
 >
 > ```bash
@@ -16,14 +16,14 @@ The connector authenticates users against the existing CRAFT realm. One new
 > `200` (the login form) means the client exists. `400` — body `Client not
 > found` — means it doesn't.
 
-## 1. Create the `craft-mcp` client (realm `mossworks`)
+## 1. Create the `craft-mcp` client
 
-**The Pulumi realm program (`infra/sso/src/keycloak.ts`) creates this client**,
-along with an audience mapper that stamps `aud: craft-mcp` on the access token.
-For preprod and prod the step is therefore a deploy, not a console edit:
+**If your realm is managed as code, create this client there**, along with an
+audience mapper that stamps `aud: craft-mcp` on the access token. The step is
+then a deploy rather than a console edit:
 
 ```bash
-cd infra/sso && pulumi up --stack preprod
+pulumi up --stack <env>   # from your realm program
 ```
 
 Do **not** create it by hand on a Pulumi-managed realm. It isn't only that
@@ -51,15 +51,15 @@ ephemeral port; Keycloak matches loopback redirect URIs port-agnostically).
 Equivalent `kcadm` one-liner:
 
 ```bash
-kcadm.sh create clients -r mossworks \
+kcadm.sh create clients -r <realm> \
   -s clientId=craft-mcp -s publicClient=true -s standardFlowEnabled=true \
   -s directAccessGrantsEnabled=false \
   -s 'redirectUris=["https://claude.ai/api/mcp/auth_callback","http://localhost/callback","http://127.0.0.1/callback"]' \
   -s 'attributes={"pkce.code.challenge.method":"S256"}'
 ```
 
-For the Pulumi-managed preprod realm (`infra/sso`), add the client to the realm
-program instead so it survives reconciliation.
+On an IaC-managed realm, add the client to the realm program instead so it
+survives reconciliation.
 
 ## 2. Allow craft-mcp tokens at the studio BFF
 
@@ -69,12 +69,11 @@ Until `craft-mcp` is in that list the BFF rejects every connector call with a
 401, so this step is not optional.
 
 > ⚠️ **Append to this list — never replace it.** It must keep whatever client
-> your own SPA tokens carry, or you lock every user out of the app, not just
-> the connector. On preprod that is `craft-studio-stage-us`. Read the current
-> value first:
+> id your own SPA tokens carry, or you lock every user out of the app, not just
+> the connector. Read the current value first:
 >
 > ```bash
-> kubectl -n mossworks get deploy craft-studio \
+> kubectl -n <namespace> get deploy craft-studio \
 >   -o jsonpath='{range .spec.template.spec.containers[0].env[?(@.name=="KEYCLOAK_ALLOWED_CLIENTS")]}{.value}{end}'
 > ```
 
@@ -83,14 +82,14 @@ Preferred — set it in the api chart's values so it survives a redeploy:
 ```yaml
 auth:
   keycloak:
-    allowedClients: [studio, marketplace, mobile, craft-studio-stage-us, craft-mcp]
+    allowedClients: [studio, marketplace, mobile, <your-spa-client-id>, craft-mcp]
 ```
 
 Or imperatively, for a quick trial:
 
 ```bash
-kubectl -n mossworks set env deploy/craft-studio \
-  KEYCLOAK_ALLOWED_CLIENTS=studio,marketplace,mobile,craft-studio-stage-us,craft-mcp
+kubectl -n <namespace> set env deploy/craft-studio \
+  KEYCLOAK_ALLOWED_CLIENTS=studio,marketplace,mobile,<your-spa-client-id>,craft-mcp
 ```
 
 > **The two forms don't compose.** The helm value renders into the `craft-config`
@@ -100,16 +99,15 @@ kubectl -n mossworks set env deploy/craft-studio \
 > until you clear the override:
 >
 > ```bash
-> kubectl -n mossworks set env deploy/craft-studio KEYCLOAK_ALLOWED_CLIENTS-
+> kubectl -n <namespace> set env deploy/craft-studio KEYCLOAK_ALLOWED_CLIENTS-
 > ```
 
 > **Check what your realm actually stamps as `azp` before assuming the default
-> works.** Preprod's per-environment SPA client is `craft-studio-stage-us`, and
-> because the realm program adds no audience mapper, tokens minted for the app
-> carry that as `azp` with `aud: account` — so they were being rejected by the
-> Bearer path even before this connector existed. Whatever client ids your
-> tokens actually carry have to appear in this list (and, correspondingly, in
-> the server's `MCP_ALLOWED_AUDIENCES`).
+> works.** A per-environment SPA client id is common, and without an audience
+> mapper the tokens minted for your app carry that id as `azp` with
+> `aud: account` — which the Bearer path rejects unless the id is listed here.
+> Whatever client ids your tokens actually carry have to appear in this list
+> (and, correspondingly, in the server's `MCP_ALLOWED_AUDIENCES`).
 
 > Verify the deployment's Keycloak issuer matches this server's
 > `KEYCLOAK_ISSUER_URL` — the BFF verifies tokens against the same realm JWKS.
@@ -130,7 +128,7 @@ step 1 entirely. It can't, on a default realm — the built-in **Trusted Hosts**
 client-registration policy rejects anonymous registration:
 
 ```console
-$ curl -X POST https://login-preprod.mossworks.io/realms/mossworks/clients-registrations/openid-connect \
+$ curl -X POST https://<keycloak-host>/realms/<realm>/clients-registrations/openid-connect \
     -H 'content-type: application/json' -d '{"client_name":"probe", …}'
 {"error":"insufficient_scope","error_description":"Policy 'Trusted Hosts' rejected request
  to client-registration service. Details: Host not trusted."}

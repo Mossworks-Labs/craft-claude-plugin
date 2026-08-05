@@ -1,13 +1,13 @@
 # CRAFT for Claude
 
-Talk to Claude to discover, draft, submit, and track CRAFT Studio episodes —
-no YouTube login, no cookie refreshers, no length limits.
+Plan, draft, submit, and track CRAFT Studio episodes from a Claude
+conversation — no separate login, no length limits.
 
 This repo is two things that work together:
 
 1. **A Claude plugin** (`plugins/craft`) — six skills that teach Claude the
-   CRAFT workflow: `discover` (chat-first idea development, replacing the
-   in-app YouTube Discover page), `draft` (scripts in CRAFT's exact format),
+   CRAFT workflow: `discover` (chat-first idea development), `draft`
+   (scripts in CRAFT's exact format),
    `submit` (push idea → script → episode into the pipeline), `polish`
    (fact-check, humanize, translate), `track` (stages, jobs, spend, gigs), and
    `estimate` (cost from script length).
@@ -27,12 +27,14 @@ you ⇄ Claude (claude.ai / Claude Code)
 
 ## Why
 
-CRAFT's Discover page depended on YouTube session cookies that expire, trip
-bot checks, and need a refresher CronJob. Users told us they'd rather develop
-ideas in a Claude conversation anyway. This plugin makes that the front door:
-Claude researches with web search, develops the idea with you, writes the
-script — at whatever length the content deserves — and submits it to the same
-pipeline the Studio UI uses.
+Developing an episode is a conversation before it is a document. This plugin
+makes that conversation the front door: Claude researches with web search,
+works the angle out with you, writes the script — at whatever length the
+subject deserves — and submits it to the same pipeline the Studio UI uses, so
+nothing is re-keyed and nothing is stranded in a chat log.
+
+It also means the planning runs on your own Claude plan rather than the
+studio's, which is why there is no length ceiling on what you draft here.
 
 ## Setup
 
@@ -150,11 +152,9 @@ actual channels, the connector isn't connected.
 
 ## Script length
 
-There is **no length limit** in this path. The Studio UI's word targets
-(150 short / 1500 long) are pacing guidance, not caps; transport accepts
-scripts up to ~10 MB. One current backend caveat: the AI polish services
-(fact-check/humanize) accept ~1 MB per request (~150k words), so extremely
-long scripts may need polish run in parts until that cap is lifted.
+There is **no length limit** on what you draft here — write what the subject
+warrants. Scripts of roughly a megabyte (~150k words) submit and polish in a
+single pass; beyond that, run `polish` over the script in sections.
 
 ## Cost model
 

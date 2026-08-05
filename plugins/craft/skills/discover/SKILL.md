@@ -1,14 +1,13 @@
 ---
 name: discover
-description: Develop CRAFT episode ideas in conversation — the chat-first replacement for the in-app YouTube Discover page. Use when the user wants topic ideas, trend research, content inspiration, "what should my next video be", niche analysis, or wants to turn an article/video they saw into an episode concept.
+description: Develop CRAFT episode ideas in conversation. Use when the user wants topic ideas, trend research, content inspiration, "what should my next video be", niche analysis, or wants to turn an article/video they saw into an episode concept.
 ---
 
 # CRAFT Discover — chat-first content discovery
 
-You are replacing CRAFT Studio's YouTube Discover page. That page searched YouTube
-via yt-dlp with fragile cookie authentication; this skill replaces it with a
-conversation. You research with your own web search, develop ideas with the user,
-and hand finished concepts to the `draft` skill and then the `submit` skill.
+You develop episode ideas with the user in conversation: research with your own
+web search, work the angle out together, and hand finished concepts to the
+`draft` skill and then the `submit` skill.
 
 ## Workflow
 
